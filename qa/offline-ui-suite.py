@@ -78,14 +78,20 @@ def case(name,fn):
         except Exception: pass
 
 def open_entry():
+    tap("Explorar")
+    locate("205 fichas",contains=True)
     tap("Buscar fichas")
-    tap("Buscar por tema")
-    shell("input","text","nubes")
-    time.sleep(1)
-    shell("input","keyevent","66")
-    time.sleep(.5)
     t=tree()
-    if any(n.get("package","").startswith("com.google.android.inputmethod") for n in t.iter("node")): back()
+    field=next((n for n in t.iter("node") if n.get("class")=="android.widget.EditText"),None)
+    if field is None: raise AssertionError("Search edit field not available")
+    a,b,c,d=bounds(field)
+    shell("input","tap",str((a+c)//2),str((b+d)//2))
+    shell("input","text","nubes")
+    time.sleep(1.5)
+    t=tree()
+    if not any(n.get("class")=="android.widget.EditText" and "nubes" in n.get("text","").lower() for n in t.iter("node")):
+        raise AssertionError("Search query not retained")
+    if "mInputShown=true" in shell("dumpsys","input_method").decode(errors="replace"): back()
     capture("search-results")
     tap(title,scrolls=5)
     locate(title,scrolls=1)
@@ -179,12 +185,17 @@ try:
         case(name,fn)
 finally:
     (evidence/"suite-results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
-    crash=adb("logcat","-d","-b","crash")
-    (evidence/"suite-crash.txt").write_bytes(crash)
-    shell("cmd","connectivity","airplane-mode","disable")
-    shell("svc","wifi","enable")
-    shell("svc","data","enable")
+    crash=None
+    try:
+        crash=adb("logcat","-d","-b","crash",timeout=12)
+        (evidence/"suite-crash.txt").write_bytes(crash)
+    except subprocess.SubprocessError:
+        print("QA_CRASH_LOG_UNAVAILABLE",flush=True)
     print("QA_CASES_PASS "+str(sum(r["status"]=="PASS" for r in results))+"/"+str(len(results)),flush=True)
-    print("QA_FATAL_EXCEPTION "+("DETECTED" if b"FATAL EXCEPTION" in crash else "NOT_DETECTED"),flush=True)
-if not offline or len(results)!=5 or any(r["status"]!="PASS" for r in results) or b"FATAL EXCEPTION" in crash:
+    print("QA_FATAL_EXCEPTION "+("UNVERIFIED" if crash is None else "DETECTED" if b"FATAL EXCEPTION" in crash else "NOT_DETECTED"),flush=True)
+    # This emulator is disposable; do not let an ADB cleanup timeout hide test results.
+    for args in [("cmd","connectivity","airplane-mode","disable"),("svc","wifi","enable"),("svc","data","enable")]:
+        try: adb("shell",*args,timeout=5)
+        except subprocess.SubprocessError: pass
+if not offline or len(results)!=5 or any(r["status"]!="PASS" for r in results) or crash is None or b"FATAL EXCEPTION" in crash:
     raise SystemExit(1)
