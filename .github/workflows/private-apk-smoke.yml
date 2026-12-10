@@ -34,9 +34,10 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          if [[ -z "$QA_REPO_TOKEN" || "$QA_APK_URL" != https://api.github.com/repos/*/contents/* ]]; then echo "Missing or invalid private input configuration"; exit 1; fi
+          if [[ -z "$QA_REPO_TOKEN" || "$QA_APK_URL" != "https://api.github.com/repos/Luixifer/Survival-Atlas/contents/Survival-Atlas-TEST-5.apk?ref=qa/private-apk-input" ]]; then echo "Missing or invalid private input configuration"; exit 1; fi
           curl --fail --silent --max-time 90 --header "Authorization: Bearer $QA_REPO_TOKEN" --header "Accept: application/vnd.github.raw+json" "$QA_APK_URL" --output "$RUNNER_TEMP/qa-input.apk" || { echo "Private input download failed"; exit 1; }
           unzip -tq "$RUNNER_TEMP/qa-input.apk" >/dev/null 2>&1 || { echo "Input is not a valid APK archive"; exit 1; }
+          printf "%s  %s\n" "30c9ebaa92d70e18168bb7605f89fe140409acdeac4b39ad9bf490770fbe9c1e" "$RUNNER_TEMP/qa-input.apk" | sha256sum --check --status || { echo "APK integrity verification failed"; exit 1; }
           echo "QA_INPUT_OK"
       - name: Run APK on Android 15
         uses: reactivecircus/android-emulator-runner@v2
