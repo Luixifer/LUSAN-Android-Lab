@@ -1,0 +1,77 @@
+name: Private Android build and regression
+on:
+  push:
+    branches: [main]
+    paths: ['qa/private-build-request.txt']
+permissions:
+  contents: read
+concurrency:
+  group: private-android-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 0600 /dev/kvm
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
+      - name: Retrieve authorized private source revision
+        env:
+          QA_REPO_TOKEN: ${{ secrets.QA_REPO_TOKEN }}
+          QA_APK_URL: ${{ secrets.QA_APK_URL }}
+        run: |
+          set -euo pipefail
+          umask 077
+          revision="$(cat qa/private-build-request.txt)"
+          [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+          [[ -n "$QA_REPO_TOKEN" ]]
+          base="${QA_APK_URL%%/contents/*}"
+          [[ "$base" == 'https://api.github.com/repos/Luixifer/Survival-Atlas' ]]
+          mkdir -p "$RUNNER_TEMP/private-build" "$RUNNER_TEMP/private-build-evidence"
+          curl --proto '=https' --proto-redir '=https' --fail --silent --location --max-time 150 -H "Authorization: Bearer $QA_REPO_TOKEN" -H 'Accept: application/vnd.github+json' "$base/tarball/$revision" -o "$RUNNER_TEMP/private-source.tar.gz" || { echo "PRIVATE_SOURCE_DOWNLOAD_FAILED"; exit 1; }
+          tar -xzf "$RUNNER_TEMP/private-source.tar.gz" --strip-components=1 -C "$RUNNER_TEMP/private-build" 2>"$RUNNER_TEMP/private-build-evidence/extract.log"
+          rm -f "$RUNNER_TEMP/private-source.tar.gz"
+          test -f "$RUNNER_TEMP/private-build/gradlew"
+          echo "PRIVATE_SOURCE_READY"
+      - name: Compile and run static checks
+        run: bash qa/private-build.sh
+      - name: Validate guided navigation on Android 15
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: bash qa/private-build-runtime.sh
+      - name: Encrypt results and remove private inputs
+        if: always()
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -d "$RUNNER_TEMP/private-build-evidence" ]]; then
+            tar -C "$RUNNER_TEMP/private-build-evidence" -czf "$RUNNER_TEMP/private-build-evidence.tar.gz" .
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/private-build-evidence.tar.gz" -out "$RUNNER_TEMP/private-build-evidence.cms" qa/evidence-cert.pem
+          fi
+          rm -rf "$RUNNER_TEMP/private-build" "$RUNNER_TEMP/private-gradle" "$RUNNER_TEMP/private-source.tar.gz" "$RUNNER_TEMP/private-build-evidence" "$RUNNER_TEMP/private-build-evidence.tar.gz"
+      - name: Upload encrypted output only
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: encrypted-private-build
+          path: ${{ runner.temp }}/private-build-evidence.cms
+          retention-days: 1
+          if-no-files-found: warn
