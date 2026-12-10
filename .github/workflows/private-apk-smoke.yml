@@ -1,0 +1,68 @@
+name: Private APK smoke test
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['qa/private-test-request.txt']
+permissions:
+  contents: read
+concurrency:
+  group: private-apk-smoke
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable KVM
+        run: |
+          test -c /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 0600 /dev/kvm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-35 build-tools;35.0.0 platform-tools'
+      - name: Obtain authorized private input
+        env:
+          QA_APK_URL: ${{ secrets.QA_APK_URL }}
+          QA_REPO_TOKEN: ${{ secrets.QA_REPO_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$QA_REPO_TOKEN" || "$QA_APK_URL" != https://api.github.com/repos/*/contents/* ]]; then echo "Missing or invalid private input configuration"; exit 1; fi
+          curl --fail --silent --max-time 90 --header "Authorization: Bearer $QA_REPO_TOKEN" --header "Accept: application/vnd.github.raw+json" "$QA_APK_URL" --output "$RUNNER_TEMP/qa-input.apk" || { echo "Private input download failed"; exit 1; }
+          unzip -tq "$RUNNER_TEMP/qa-input.apk" >/dev/null 2>&1 || { echo "Input is not a valid APK archive"; exit 1; }
+          echo "QA_INPUT_OK"
+      - name: Run APK on Android 15
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-boot-timeout: 600
+          script: bash qa/private-apk-smoke.sh
+      - name: Encrypt private evidence and remove input
+        if: always()
+        run: |
+          set -euo pipefail
+          umask 077
+          rm -f "$RUNNER_TEMP/qa-input.apk"
+          if [[ -d "$RUNNER_TEMP/qa-evidence" ]]; then
+            tar -C "$RUNNER_TEMP/qa-evidence" -czf "$RUNNER_TEMP/qa-evidence.tar.gz" .
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -in "$RUNNER_TEMP/qa-evidence.tar.gz" -out "$RUNNER_TEMP/qa-evidence.cms" qa/evidence-cert.pem
+            rm -rf "$RUNNER_TEMP/qa-evidence" "$RUNNER_TEMP/qa-evidence.tar.gz"
+          fi
+      - name: Upload encrypted evidence only
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: encrypted-private-qa
+          path: ${{ runner.temp }}/qa-evidence.cms
+          retention-days: 1
+          if-no-files-found: warn
