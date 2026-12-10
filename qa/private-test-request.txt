@@ -1,1 +1,1 @@
-Run authorized private Android smoke test 001.
+Run authorized private Android offline regression test 002.
