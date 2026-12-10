@@ -35,16 +35,17 @@ def find(t, what, contains=False):
 def dims(t):
     nodes=list(t.iter("node"))
     return max(bounds(n)[2] for n in nodes), max(bounds(n)[3] for n in nodes)
-def swipe(t):
+def swipe(t, reverse=False):
     w,h=dims(t)
-    shell("input","swipe",str(w//2),str(int(h*.74)),str(w//2),str(int(h*.31)),"430")
+    a,b=(.31,.74) if reverse else (.74,.31)
+    shell("input","swipe",str(w//2),str(int(h*a)),str(w//2),str(int(h*b)),"430")
     time.sleep(.5)
-def locate(what, contains=False, scrolls=0):
+def locate(what, contains=False, scrolls=0, reverse=False):
     for i in range(scrolls+1):
         t=tree()
         n=find(t,what,contains)
         if n is not None: return n
-        if i<scrolls: swipe(t)
+        if i<scrolls: swipe(t,reverse)
     raise AssertionError("Selector not found: "+what)
 def tap(what,contains=False,scrolls=0):
     a,b,c,d=bounds(locate(what,contains,scrolls))
@@ -54,10 +55,10 @@ def back():
     shell("input","keyevent","KEYCODE_BACK")
     time.sleep(.7)
 def capture(name):
-    t=tree()
-    png=adb("exec-out","screencap","-p")
+    png=adb("exec-out","screencap","-p",timeout=15)
     assert png.startswith(b"\x89PNG\r\n\x1a\n")
     (evidence/(name+".png")).write_bytes(png)
+    t=tree()
     ET.ElementTree(t).write(evidence/(name+".xml"),encoding="utf-8")
     return t
 def home():
@@ -134,8 +135,10 @@ def guided():
     locate("Ampliación 100 %",scrolls=1)
     tap("Cerrar visor")
     tap("Siguiente",scrolls=7)
-    locate("Paso 2 de",contains=True,scrolls=5)
+    capture("guided-after-next-viewport")
+    locate("Paso 2 de",contains=True,scrolls=12,reverse=True)
     capture("guided-second")
+    print("QA_GUIDED_SECOND_VERIFIED",flush=True)
 def themes():
     tap("Activar modo nocturno de campo")
     locate("Desactivar modo nocturno de campo")
@@ -154,8 +157,13 @@ def themes():
 def tools():
     tap("Herramientas")
     capture("tools")
-    home()
     tap("Ruta de regreso y lugares",scrolls=4)
+    # Keep screenshots even when the live sensor screen prevents UIAutomator from becoming idle.
+    for i in range(2):
+        time.sleep(2)
+        png=adb("exec-out","screencap","-p",timeout=12)
+        if png.startswith(b"\x89PNG\r\n\x1a\n"):
+            (evidence/("route-raw-"+str(i)+".png")).write_bytes(png)
     locate("Ver expediciones guardadas",scrolls=8)
     capture("return-route")
     tap("Ver expediciones guardadas",scrolls=8)
@@ -181,13 +189,17 @@ try:
         print("QA_OFFLINE_STATE_UNVERIFIED",flush=True)
     else:
         print("QA_OFFLINE_RADIOS_OK",flush=True)
-    for name,fn in [("catalog",categories),("search_favorite",search_save),("guided_viewer",guided),("themes",themes),("tools_route",tools)]:
+    cases=[("catalog",categories),("search_favorite",search_save),("guided_viewer",guided),("themes",themes),("tools_route",tools)]
+    selected=os.environ.get("QA_CASE_FILTER","all")
+    planned=[(name,fn) for name,fn in cases if selected=="all" or selected==name]
+    assert planned, "No test case selected"
+    for name,fn in planned:
         case(name,fn)
 finally:
     (evidence/"suite-results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
     crash=None
     try:
-        crash=adb("logcat","-d","-b","crash",timeout=12)
+        crash=adb("logcat","-b","crash","-t","200",timeout=20)
         (evidence/"suite-crash.txt").write_bytes(crash)
     except subprocess.SubprocessError:
         print("QA_CRASH_LOG_UNAVAILABLE",flush=True)
@@ -197,5 +209,5 @@ finally:
     for args in [("cmd","connectivity","airplane-mode","disable"),("svc","wifi","enable"),("svc","data","enable")]:
         try: adb("shell",*args,timeout=5)
         except subprocess.SubprocessError: pass
-if not offline or len(results)!=5 or any(r["status"]!="PASS" for r in results) or crash is None or b"FATAL EXCEPTION" in crash:
+if not offline or len(results)!=len(planned) or any(r["status"]!="PASS" for r in results) or crash is None or b"FATAL EXCEPTION" in crash:
     raise SystemExit(1)
