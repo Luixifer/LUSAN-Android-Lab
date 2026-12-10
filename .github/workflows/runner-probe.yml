@@ -1,0 +1,21 @@
+name: Free runner availability
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/runner-probe.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Confirm runner availability
+        run: |
+          echo "LUSAN_RUNNER_OK"
+          uname -srm
+          nproc
+          free -m
+          if test -e /dev/kvm; then echo "KVM present"; else echo "KVM absent"; fi
+          echo "Runner probe completed without credentials or external services."
