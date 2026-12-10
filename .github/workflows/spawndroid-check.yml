@@ -1,0 +1,27 @@
+name: SpawnDroid authenticated availability
+on:
+  push:
+    branches: [main]
+    paths: ['qa/spawndroid-probe-request.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  auth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read-only authentication check
+        env:
+          SPAWNDROID_API_KEY: ${{ secrets.SPAWNDROID_API_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$SPAWNDROID_API_KEY" ]]; then
+            echo "Missing repository secret SPAWNDROID_API_KEY."
+            exit 1
+          fi
+          status=$(curl --silent --show-error --connect-timeout 10 --max-time 25 --output /dev/null --write-out '%{http_code}' --header "Authorization: Bearer $SPAWNDROID_API_KEY" 'https://app.spawndroid.io/api/apps')
+          echo "SpawnDroid HTTP status: $status"
+          if [[ "$status" != "200" ]]; then exit 1; fi
+          echo "Authorized read-only API request successful. No Android session launched."
