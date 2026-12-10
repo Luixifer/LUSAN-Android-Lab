@@ -157,22 +157,34 @@ def tools():
 
 # Switch off radios after the private APK is installed; ADB uses host emulator transport.
 try:
+    shell("cmd","connectivity","airplane-mode","enable")
     shell("svc","wifi","disable")
     shell("svc","data","disable")
-    wifi=shell("settings","get","global","wifi_on").decode().strip()
-    data=shell("settings","get","global","mobile_data").decode().strip()
-    (evidence/"offline.json").write_text(json.dumps({"wifi_on":wifi,"mobile_data":data}))
-    if wifi!="0" or data!="0": raise RuntimeError("Offline state not confirmed")
-    print("QA_OFFLINE_RADIOS_OK",flush=True)
+    offline=False
+    for _ in range(25):
+        airplane=shell("settings","get","global","airplane_mode_on").decode().strip()
+        wifi=shell("cmd","wifi","status").decode(errors="replace").strip()
+        data=shell("settings","get","global","mobile_data").decode().strip()
+        connectivity=shell("dumpsys","connectivity").decode(errors="replace")
+        default=next((line.strip() for line in connectivity.splitlines() if "Active default network:" in line),"not reported")
+        (evidence/"offline.json").write_text(json.dumps({"airplane":airplane,"wifi_status":wifi,"mobile_data":data,"default_network":default}))
+        offline=airplane=="1" and "wifi is disabled" in wifi.lower() and default.lower()=="active default network: none"
+        if offline: break
+        time.sleep(1)
+    if not offline:
+        print("QA_OFFLINE_STATE_UNVERIFIED",flush=True)
+    else:
+        print("QA_OFFLINE_RADIOS_OK",flush=True)
     for name,fn in [("catalog",categories),("search_favorite",search_save),("guided_viewer",guided),("themes",themes),("tools_route",tools)]:
         case(name,fn)
 finally:
     (evidence/"suite-results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
     crash=adb("logcat","-d","-b","crash")
     (evidence/"suite-crash.txt").write_bytes(crash)
+    shell("cmd","connectivity","airplane-mode","disable")
     shell("svc","wifi","enable")
     shell("svc","data","enable")
     print("QA_CASES_PASS "+str(sum(r["status"]=="PASS" for r in results))+"/"+str(len(results)),flush=True)
     print("QA_FATAL_EXCEPTION "+("DETECTED" if b"FATAL EXCEPTION" in crash else "NOT_DETECTED"),flush=True)
-if len(results)!=5 or any(r["status"]!="PASS" for r in results) or b"FATAL EXCEPTION" in crash:
+if not offline or len(results)!=5 or any(r["status"]!="PASS" for r in results) or b"FATAL EXCEPTION" in crash:
     raise SystemExit(1)
