@@ -18,6 +18,7 @@ mkdir -p "$output"
   adb shell svc data disable
   adb logcat -c
   adb shell am instrument -w -r -e class 'com.lusanstudios.survivalatlas.EditorialDeliveryTest#photographGuides' -e editorialCapture true com.lusanstudios.survivalatlas.test/androidx.test.runner.AndroidJUnitRunner >"$output/instrumentation.txt" 2>&1
+  adb exec-out screencap -p >"$output/final-screen.png" || true
   adb shell am force-stop com.lusanstudios.survivalatlas.test || true
   adb pull /sdcard/Android/data/com.lusanstudios.survivalatlas/files/editorial "$output/editorial" || true
   adb logcat -b crash -t 200 >"$output/crash.txt" 2>&1 || true
