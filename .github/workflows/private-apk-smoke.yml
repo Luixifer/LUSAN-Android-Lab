@@ -12,7 +12,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM
@@ -47,7 +47,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-boot-timeout: 600
-          script: bash qa/private-apk-smoke.sh
+          script: bash qa/private-apk-smoke.sh && python3 qa/offline-ui-suite.py
       - name: Encrypt private evidence and remove input
         if: always()
         run: |
