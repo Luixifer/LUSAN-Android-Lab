@@ -11,15 +11,21 @@ concurrency:
   cancel-in-progress: false
 jobs:
   emulator:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - name: Enable KVM
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          set -euxo pipefail
+          uname -a
+          if [[ ! -c /dev/kvm ]]; then
+            sudo modprobe kvm
+            if grep -q vmx /proc/cpuinfo; then sudo modprobe kvm_intel; elif grep -q svm /proc/cpuinfo; then sudo modprobe kvm_amd; fi
+          fi
+          ls -l /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          sudo chmod 0600 /dev/kvm
           test -r /dev/kvm
           test -w /dev/kvm
       - uses: actions/setup-java@v4
