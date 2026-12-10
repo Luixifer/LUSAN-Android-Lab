@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""Offline UI smoke suite. All screen contents and details stay in encrypted evidence."""
+import json, os, re, subprocess, time, traceback, xml.etree.ElementTree as ET
+from pathlib import Path
+import struct
+evidence = Path(os.environ["RUNNER_TEMP"])/"qa-evidence"
+evidence.mkdir(mode=0o700, exist_ok=True)
+pkg = "com.lusanstudios.survivalatlas"
+results = []
+title = "Observa las formas de las nubes"
+
+def adb(*args, timeout=30):
+    return subprocess.check_output(["adb",*args],stderr=subprocess.STDOUT,timeout=timeout)
+def shell(*args):
+    return adb("shell",*args)
+def tree():
+    for _ in range(3):
+        try:
+            shell("uiautomator","dump","/sdcard/qa-tree.xml")
+            return ET.fromstring(adb("exec-out","cat","/sdcard/qa-tree.xml"))
+        except (subprocess.SubprocessError, ET.ParseError):
+            time.sleep(1)
+    raise RuntimeError("UI hierarchy unavailable")
+def bounds(n):
+    return tuple(map(int,re.findall(r"\d+",n.attrib["bounds"])))
+def label(n):
+    return [n.get("text",""),n.get("content-desc","")]
+def find(t, what, contains=False):
+    for n in t.iter("node"):
+        if any((what.casefold() in a.casefold() if contains else a.casefold()==what.casefold()) for a in label(n)):
+            x1,y1,x2,y2=bounds(n)
+            if x2>x1 and y2>y1 and n.get("visible-to-user","true")!="false":
+                return n
+    return None
+def dims(t):
+    nodes=list(t.iter("node"))
+    return max(bounds(n)[2] for n in nodes), max(bounds(n)[3] for n in nodes)
+def swipe(t):
+    w,h=dims(t)
+    shell("input","swipe",str(w//2),str(int(h*.74)),str(w//2),str(int(h*.31)),"430")
+    time.sleep(.5)
+def locate(what, contains=False, scrolls=0):
+    for i in range(scrolls+1):
+        t=tree()
+        n=find(t,what,contains)
+        if n is not None: return n
+        if i<scrolls: swipe(t)
+    raise AssertionError("Selector not found: "+what)
+def tap(what,contains=False,scrolls=0):
+    a,b,c,d=bounds(locate(what,contains,scrolls))
+    shell("input","tap",str((a+c)//2),str((b+d)//2))
+    time.sleep(.8)
+def back():
+    shell("input","keyevent","KEYCODE_BACK")
+    time.sleep(.7)
+def capture(name):
+    t=tree()
+    png=adb("exec-out","screencap","-p")
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    (evidence/(name+".png")).write_bytes(png)
+    ET.ElementTree(t).write(evidence/(name+".xml"),encoding="utf-8")
+    return t
+def home():
+    shell("am","force-stop",pkg)
+    shell("monkey","-p",pkg,"-c","android.intent.category.LAUNCHER","1")
+    time.sleep(3)
+    locate("Buscar fichas",scrolls=1)
+def case(name,fn):
+    try:
+        home()
+        fn()
+        results.append({"case":name,"status":"PASS"})
+        print("QA_CASE "+name+" PASS",flush=True)
+    except Exception as e:
+        results.append({"case":name,"status":"NEEDS_REVIEW","error":str(e),"trace":traceback.format_exc()})
+        print("QA_CASE "+name+" NEEDS_REVIEW",flush=True)
+        try: capture(name+"-failure")
+        except Exception: pass
+
+def open_entry():
+    tap("Buscar fichas")
+    tap("Buscar por tema")
+    shell("input","text","nubes")
+    time.sleep(1)
+    shell("input","keyevent","66")
+    time.sleep(.5)
+    t=tree()
+    if any(n.get("package","").startswith("com.google.android.inputmethod") for n in t.iter("node")): back()
+    capture("search-results")
+    tap(title,scrolls=5)
+    locate(title,scrolls=1)
+    capture("entry-top")
+def categories():
+    tap("Explorar")
+    locate("205 fichas",contains=True,scrolls=2)
+    capture("explore-catalog")
+    tap("Mostrar lista")
+    capture("explore-list")
+    # Open a category only if the expected exact label is present.
+    tap("Agua",scrolls=8)
+    locate("Buscar en esta guía",scrolls=3)
+    capture("category")
+def search_save():
+    open_entry()
+    tap("Guardar ficha")
+    locate("Quitar de guardados")
+    home()
+    tap("Guardados")
+    locate(title,scrolls=6)
+    capture("saved-after-restart")
+    tap(title,scrolls=2)
+    tap("Quitar de guardados")
+    locate("Guardar ficha")
+def guided():
+    open_entry()
+    tap("Índice de la ficha")
+    capture("entry-index")
+    tap("Guía")
+    tap("Iniciar práctica guiada",scrolls=8)
+    locate("Paso 1 de",contains=True,scrolls=3)
+    capture("guided-first")
+    tap("Ampliar imagen",scrolls=7)
+    capture("image-viewer")
+    tap("Ampliar")
+    locate("Ampliación 150 %",scrolls=1)
+    capture("image-viewer-zoom")
+    tap("Restablecer vista")
+    locate("Ampliación 100 %",scrolls=1)
+    tap("Cerrar visor")
+    tap("Siguiente",scrolls=7)
+    locate("Paso 2 de",contains=True,scrolls=5)
+    capture("guided-second")
+def themes():
+    tap("Activar modo nocturno de campo")
+    locate("Desactivar modo nocturno de campo")
+    capture("night-home")
+    tap("Ajustes")
+    locate("Tema actual: Campo nocturno",scrolls=2)
+    tap("Claro",scrolls=2)
+    locate("Tema actual: Claro",scrolls=2)
+    capture("light-settings")
+    back()
+    locate("Buscar fichas",scrolls=2)
+    capture("light-home")
+    tap("Ajustes")
+    tap("Oscuro",scrolls=2)
+    locate("Tema actual: Oscuro",scrolls=2)
+def tools():
+    tap("Herramientas")
+    capture("tools")
+    home()
+    tap("Ruta de regreso y lugares",scrolls=4)
+    locate("Ver expediciones guardadas",scrolls=8)
+    capture("return-route")
+    tap("Ver expediciones guardadas",scrolls=8)
+    capture("saved-expeditions")
+
+# Switch off radios after the private APK is installed; ADB uses host emulator transport.
+try:
+    shell("svc","wifi","disable")
+    shell("svc","data","disable")
+    wifi=shell("settings","get","global","wifi_on").decode().strip()
+    data=shell("settings","get","global","mobile_data").decode().strip()
+    (evidence/"offline.json").write_text(json.dumps({"wifi_on":wifi,"mobile_data":data}))
+    if wifi!="0" or data!="0": raise RuntimeError("Offline state not confirmed")
+    print("QA_OFFLINE_RADIOS_OK",flush=True)
+    for name,fn in [("catalog",categories),("search_favorite",search_save),("guided_viewer",guided),("themes",themes),("tools_route",tools)]:
+        case(name,fn)
+finally:
+    (evidence/"suite-results.json").write_text(json.dumps(results,ensure_ascii=False,indent=2))
+    crash=adb("logcat","-d","-b","crash")
+    (evidence/"suite-crash.txt").write_bytes(crash)
+    shell("svc","wifi","enable")
+    shell("svc","data","enable")
+    print("QA_CASES_PASS "+str(sum(r["status"]=="PASS" for r in results))+"/"+str(len(results)),flush=True)
+    print("QA_FATAL_EXCEPTION "+("DETECTED" if b"FATAL EXCEPTION" in crash else "NOT_DETECTED"),flush=True)
+if len(results)!=5 or any(r["status"]!="PASS" for r in results) or b"FATAL EXCEPTION" in crash:
+    raise SystemExit(1)
