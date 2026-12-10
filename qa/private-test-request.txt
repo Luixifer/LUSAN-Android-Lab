@@ -1,1 +1,1 @@
-Run authorized private Android offline regression test 004.
+Run isolated authorized private Android regression test 005.
